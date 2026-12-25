@@ -185,7 +185,9 @@ static RE::BSEventNotifyControl mMenuOpenCloseHandler(uintptr_t pThis, RE::MenuO
 }
 
 // MenuMode changed
-struct MenuModeChangeEvent { RE::BSFixedString name; };
+// В SE 1.5.97 режим передается после имени: 1 при входе, 0 при выходе.
+struct MenuModeChangeEvent { RE::BSFixedString name; uint8_t mode; };
+static_assert(offsetof(MenuModeChangeEvent, mode) == 8);
 typedef RE::BSEventNotifyControl(__thiscall* MenuModeChangeHandler)(uintptr_t pThis, MenuModeChangeEvent* ev,
 	RE::BSTEventSource<MenuModeChangeEvent>* dispatcher);
 static RE::BSEventNotifyControl mMenuModeChangeHandler(uintptr_t pThis, MenuModeChangeEvent* ev,
@@ -195,7 +197,8 @@ static RE::BSEventNotifyControl mMenuModeChangeHandler(uintptr_t pThis, MenuMode
 	if (pThis == menuModeChangeHandler) {
 		const auto mdmp = Debug::MiniDumpScope();
 		if (!ev->name.empty())
-			g_theCamera->OnMenuModeChange(RE::UI::GetSingleton()->IsMenuOpen(ev->name));
+			// PrismaUI снимает паузу, не закрывая свое постоянное меню.
+			g_theCamera->OnMenuModeChange(ev->mode != 0);
 	}
 	return menuModeChangeHook->GetBase<MenuModeChangeHandler>(1)(pThis, ev, dispatcher);
 }

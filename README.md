@@ -1,3 +1,16 @@
+# SmoothCam для Skyrim True Believer
+
+Рабочая ветка STB — `main`, Skyrim SE 1.5.97. Основа — [mwilsnd/SkyrimSE-SmoothCam, Beta1.7](https://github.com/mwilsnd/SkyrimSE-SmoothCam/tree/Beta1.7). Ветка `master` не содержит правок STB.
+
+- `SmoothCam/source/crosshair.cpp` и `SmoothCam/include/crosshair/stb_dot_fill.h`: дуга без столкновения, HUD-точка при слишком близком попадании, красный центр при наведении на персонажа.
+- `SmoothCam/source/hooks.cpp`: при выходе из дерева навыков режим меню берется из `MenuModeChangeEvent`, поскольку окно PrismaUI остается открытым.
+
+Клонировать `git clone --recurse-submodules https://github.com/STB-Team/SmoothCam.git`. Для работы использовать ветку от `main` и направлять PR в **STB-Team/SmoothCam:main**, не в upstream. Дополнительные патчи поверх исходников не нужны. Для SE использовать CMake Release без `SKYRIM_SUPPORT_AE`, с `Deps/Detours/lib.X64Release/detours.lib`. При обновлении DLL сохранять соответствующий PDB и пользовательский `SmoothCam.json`.
+
+Проверка в игре: от третьего лица натянуть лук, открыть и закрыть дерево навыков, снова натянуть лук. Проверить дугу в пустоту, точку на цели и цвет при наведении на персонажа.
+
+---
+
 # SkyrimSE-SmoothCam
 SmoothCam adds a customizable frame-interpolated third-person camera to Skyrim Special Edition.
 

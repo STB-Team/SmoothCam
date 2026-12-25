@@ -1,6 +1,7 @@
 ﻿#include "crosshair.h"
 #include "crosshair/skyrim.h"
 #include "crosshair/dot.h"
+#include "crosshair/stb_dot_fill.h"
 #ifdef DEBUG
 #include "arrow_fixes.h"
 #endif
@@ -196,8 +197,9 @@ bool Crosshair::Manager::ProjectilePredictionCurve(const RE::Actor* player, cons
 
 	// Now populate our final line list for drawing the arc
 	// Check user supplied alpha - if 0, why bother?
-	// Only submit lines if we have a render context, otherwise the line buffer will never be flushed
-	if (hit && config->drawArrowArc && Render::HasContext() && config->arrowArcColor.a > 0.0f) {
+	// A miss still has a predicted path; only the endpoint marker requires a hit.
+	// Only submit lines if we have a render context, otherwise the line buffer will never be flushed.
+	if (config->drawArrowArc && Render::HasContext() && config->arrowArcColor.a > 0.0f) {
 		// Convert user color from 0-255 to 0-1
 		const auto col = Config::Color(
 			mmath::Remap(config->arrowArcColor.r, 0.0f, 255.0f, 0.0f, 1.0f),
@@ -206,28 +208,26 @@ bool Crosshair::Manager::ProjectilePredictionCurve(const RE::Actor* player, cons
 			mmath::Remap(config->arrowArcColor.a, 0.0f, 255.0f, 0.0f, 1.0f)
 		);
 
-		const auto max = static_cast<float>(entries);
+		// Keep the hit fade. On a miss, expose the near part of the arc instead of
+		// spreading the fade over the full prediction budget.
+		const auto fadeSegments = hit ? static_cast<float>(entries) : 4.0f;
 		for (auto i = 0; i < entries; i++) {
 			const auto& [l1, l2] = points[i];
-			// Have the alpha fade in over distance
-			const auto cur = static_cast<float>(i);
-			const auto dt = max - cur;
-			const auto alpha = dt <= 0.0f ? 0.0f : dt / max;
-			const auto dt2 = max - (cur + 1);
-			const auto alpha2 = dt2 <= 0.0f ? 0.0f : dt2 / max;
+			const auto alpha = glm::min(static_cast<float>(i) / fadeSegments, 1.0f);
+			const auto alpha2 = glm::min(static_cast<float>(i + 1) / fadeSegments, 1.0f);
 			renderables.arrowTailSegments.emplace_back(
 				Render::Point(
 					Render::ToRenderScale(l1),
 					{
 						col.r, col.g, col.b,
-						(1.0f - glm::clamp(alpha, 0.0f, 1.0f)) * col.a
+						alpha * col.a
 					}
 				),
 				Render::Point(
 					Render::ToRenderScale(l2),
 					{
 						col.r, col.g, col.b,
-						(1.0f - glm::clamp(alpha2, 0.0f, 1.0f)) * col.a
+						alpha2 * col.a
 					}
 				)
 			);
@@ -376,12 +376,15 @@ void Crosshair::Manager::UpdateCrosshairPosition(const RE::Actor* player, const 
 	if (hit) {
 		// Flag our crosshair for drawing, if we have one
 		if (config->useWorldCrosshair && renderables.curCrosshair) {
+			// Keep a HUD crosshair when the world marker would be on the player's back.
+			if (GameState::IsBowDrawn(player) && rayLength <= 15.0f) {
+				SetCrosshairEnabled(true);
+				CenterCrosshair();
+				SetDefaultSize();
+				return;
+			}
+
 			SetCrosshairEnabled(false);
-
-			// Give us a bit of breathing room if using the bow - we don't want to draw the crosshair
-			// on the player's back for the first few frames.
-			if (GameState::IsBowDrawn(player) && rayLength <= 15.0f) return;
-
 			renderables.drawCrosshair = true;
 			renderables.hitCharacter = hitCharacter;
 			renderables.curCrosshair->SetPosition(hitPos);
@@ -750,7 +753,13 @@ void Crosshair::Manager::Render(Render::D3DContext& ctx, const glm::vec3& camera
 			1.0f
 		});
 
-		renderables.curCrosshair->Render(ctx, config->worldCrosshairDepthTest);
+		const auto render = [&] { renderables.curCrosshair->Render(ctx, config->worldCrosshairDepthTest); };
+		if (renderables.crosshairType == Config::CrosshairType::Dot) {
+			static STB::SmoothCamDot::DotFill fill(*ctx.device.get());
+			fill.Draw(*ctx.context.get(), renderables.hitCharacter, render);
+		} else {
+			render();
+		}
 		renderables.drawCrosshair = false;
 		renderables.hitCharacter = false;
 	}

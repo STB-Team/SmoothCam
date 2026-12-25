@@ -73,7 +73,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE "Deps/PolyHook_2_0/zydis/incl
 target_include_directories(${PROJECT_NAME} PRIVATE "Deps/PolyHook_2_0/zydis/dependencies/zycore/include")
 target_include_directories(${PROJECT_NAME} PRIVATE "Deps/eternal/include")
 target_include_directories(${PROJECT_NAME} PRIVATE "Deps/json/include")
-target_include_directories(${PROJECT_NAME} PRIVATE "Deps/detours")
+target_include_directories(${PROJECT_NAME} PRIVATE "Deps/Detours")
 
 if (MSVC)
 	target_include_directories(${PROJECT_NAME} PRIVATE "Deps/PolyHook_2_0/zydis/msvc")
@@ -87,7 +87,7 @@ target_link_libraries(
 		EASTL
 		PolyHook_2
 		xbyak::xbyak
-		"$<$<CONFIG:RELEASE>:${PROJECT_SOURCE_DIR}/Deps/Detours/lib.X64/detours.lib>"
+		"$<$<CONFIG:RELEASE>:${PROJECT_SOURCE_DIR}/Deps/Detours/lib.X64Release/detours.lib>"
 		"$<$<CONFIG:DEBUG>:${PROJECT_SOURCE_DIR}/Deps/Detours/lib.X64Debug/detours.lib>"
 )
 
@@ -115,7 +115,6 @@ if (MSVC)
 		${PROJECT_NAME}
 		PRIVATE
 			/MP
-			/await
 			/W4
 			/WX
 			/permissive-
