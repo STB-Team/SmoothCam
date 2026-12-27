@@ -164,7 +164,7 @@ namespace Camera {
 			// User config
 			Config::UserConfig* config = nullptr;
 			// Crosshair manager
-			eastl::unique_ptr<Crosshair::Manager> crosshair = nullptr;
+			std::shared_ptr<Crosshair::Manager> crosshair;
 			// Thirdperson state
 			eastl::unique_ptr<State::ThirdpersonState> thirdPersonState = nullptr;
 			// Thirdperson dialogue

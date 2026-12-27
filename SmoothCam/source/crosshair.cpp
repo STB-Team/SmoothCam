@@ -11,21 +11,11 @@ extern Offsets* g_Offsets;
 static Crosshair::Manager::CurrentCrosshairData g_crosshairData;
 
 Crosshair::Manager::Manager() noexcept {
-	Messaging::SmoothCamInterface::GetInstance()->SetCrosshairManager(this);
-
 	// Read the object picker size
 	const auto v = RE::INISettingCollection::GetSingleton()->GetSetting("fActivatePickRadius:Interface");
 	lastPickRadius = gamePickRadius = v ? v->GetFloat() : 0.0f;
 	// Set from config
 	pickRadius = Config::GetCurrentConfig()->crosshairPickRadius;
-
-	// Listen for config change events to update picker size
-	Config::RegisterConfigChangedEvent([this](Config::UserConfig* cfg) {
-		SetObjectPickerRadius(cfg->crosshairPickRadius);
-	});
-
-	// Try reading initial hud data
-	ReadInitialCrosshairInfo();
 
 	if (!Render::HasContext()) return;
 	auto& ctx = Render::GetContext();
@@ -52,6 +42,17 @@ Crosshair::Manager::Manager() noexcept {
 
 Crosshair::Manager::~Manager() {
 	renderables.release();
+}
+
+void Crosshair::Manager::Initialize() noexcept {
+	Messaging::SmoothCamInterface::GetInstance()->SetCrosshairManager(this);
+
+	Config::RegisterConfigChangedEvent([manager = weak_from_this()](Config::UserConfig* cfg) {
+		if (const auto self = manager.lock())
+			self->SetObjectPickerRadius(cfg->crosshairPickRadius);
+	});
+
+	QueueInitialCrosshairInfo(false);
 }
 
 glm::vec3 Crosshair::Manager::GetCrosshairTargetNormal(const glm::vec2& aimRotation, float pitchMod) const noexcept {
@@ -441,51 +442,60 @@ void Crosshair::Manager::UpdateCrosshairPosition(const RE::Actor* player, const 
 }
 
 bool Crosshair::Manager::IsCrosshairDataValid() const noexcept {
-	return baseCrosshairData.captured;
+	return captureState.load(std::memory_order_acquire) == CaptureState::Captured;
 }
 
-void Crosshair::Manager::ReadInitialCrosshairInfo() noexcept {
+void Crosshair::Manager::QueueInitialCrosshairInfo(bool fromRender) noexcept {
+	auto expected = CaptureState::Pending;
+	if (captureState.load(std::memory_order_relaxed) != expected ||
+		!captureState.compare_exchange_strong(expected, CaptureState::Queued, std::memory_order_relaxed))
+		return;
+
+	// UI::ProcessMessages держит блокировки, общие с потоком экрана загрузки.
+	SKSE::GetTaskInterface()->AddUITask([manager = weak_from_this(), fromRender]() {
+		if (const auto self = manager.lock()) {
+			const auto captured = self->ReadInitialCrosshairInfo();
+			self->captureState.store(captured ? CaptureState::Captured : CaptureState::Pending,
+				std::memory_order_release);
+			if (captured)
+				logger::info("HUD crosshair captured on UI task ({})", fromRender ? "render retry" : "startup");
+		}
+	});
+}
+
+bool Crosshair::Manager::ReadInitialCrosshairInfo() noexcept {
 	auto menu = RE::UI::GetSingleton()->GetMenu(RE::InterfaceStrings::GetSingleton()->hudMenu);
-	if (!menu || !menu->uiMovie) return;
+	if (!menu || !menu->uiMovie) return false;
 
-	RE::GFxValue va;
-	menu->uiMovie->GetVariable(&va, "_root.HUDMovieBaseInstance.CrosshairInstance._x");
-	baseCrosshairData.xOff = va.GetNumber();
+	const auto readNumber = [&movie = *menu->uiMovie](const char* path, double& value) {
+		RE::GFxValue var;
+		if (!movie.GetVariable(&var, path) || !var.IsNumber())
+			return false;
+		value = var.GetNumber();
+		return true;
+	};
 
-	menu->uiMovie->GetVariable(&va, "_root.HUDMovieBaseInstance.CrosshairInstance._y");
-	baseCrosshairData.yOff = va.GetNumber();
-
-	menu->uiMovie->GetVariable(&va, "_root.HUDMovieBaseInstance.CrosshairInstance._width");
-	baseCrosshairData.xScale = va.GetNumber();
-
-	menu->uiMovie->GetVariable(&va, "_root.HUDMovieBaseInstance.CrosshairInstance._height");
-	baseCrosshairData.yScale = va.GetNumber();
+	decltype(baseCrosshairData) info;
+	if (!readNumber("_root.HUDMovieBaseInstance.CrosshairInstance._x", info.xOff) ||
+		!readNumber("_root.HUDMovieBaseInstance.CrosshairInstance._y", info.yOff) ||
+		!readNumber("_root.HUDMovieBaseInstance.CrosshairInstance._width", info.xScale) ||
+		!readNumber("_root.HUDMovieBaseInstance.CrosshairInstance._height", info.yScale) ||
+		!readNumber("_root.HUDMovieBaseInstance.StealthMeterInstance._x", info.stealthXOff) ||
+		!readNumber("_root.HUDMovieBaseInstance.StealthMeterInstance._y", info.stealthYOff))
+		return false;
 
 	const auto rect = menu->uiMovie->GetVisibleFrameRect();
-	baseCrosshairData.xCenter = mmath::Remap(0.5f, 0.0f, 1.0f, rect.left, rect.right);
-	baseCrosshairData.yCenter = mmath::Remap(0.5f, 0.0f, 1.0f, rect.top, rect.bottom);
+	info.xCenter = mmath::Remap(0.5f, 0.0f, 1.0f, rect.left, rect.right);
+	info.yCenter = mmath::Remap(0.5f, 0.0f, 1.0f, rect.top, rect.bottom);
+	baseCrosshairData = info;
 
-	menu->uiMovie->GetVariable(&va, "_root.HUDMovieBaseInstance.StealthMeterInstance._x");
-	baseCrosshairData.stealthXOff = va.GetNumber();
-
-	menu->uiMovie->GetVariable(&va, "_root.HUDMovieBaseInstance.StealthMeterInstance._y");
-	baseCrosshairData.stealthYOff = va.GetNumber();
-
-	baseCrosshairData.captured = true;
-	currentCrosshairData.enabled = true;
-
-	currentCrosshairData.position = currentCrosshairData.stealthMeterPosition = {
-		baseCrosshairData.xCenter,
-		baseCrosshairData.yCenter
-	};
-	currentCrosshairData.scale = {
-		baseCrosshairData.xScale,
-		baseCrosshairData.yScale
-	};
-
-	g_crosshairData = currentCrosshairData;
-	g_crosshairData.ofs = { baseCrosshairData.xOff, baseCrosshairData.yOff };
-	g_crosshairData.stealthMeterOfs = { baseCrosshairData.stealthXOff, baseCrosshairData.stealthYOff };
+	g_crosshairData.position = currentCrosshairData.position = { info.xCenter, info.yCenter };
+	g_crosshairData.stealthMeterPosition = currentCrosshairData.stealthMeterPosition = currentCrosshairData.position;
+	g_crosshairData.scale = currentCrosshairData.scale = { info.xScale, info.yScale };
+	g_crosshairData.ofs = { info.xOff, info.yOff };
+	g_crosshairData.stealthMeterOfs = { info.stealthXOff, info.stealthYOff };
+	g_crosshairData.enabled = currentCrosshairData.enabled;
+	return true;
 }
 
 void Crosshair::Manager::SetCrosshairPosition(const glm::dvec2& pos) noexcept {
@@ -677,10 +687,7 @@ void Crosshair::Manager::Update(RE::Actor* player) noexcept {
 void Crosshair::Manager::Render(Render::D3DContext& ctx, const glm::vec3& cameraPosition, const glm::vec2& cameraRotation,
 	const RE::NiFrustum& frustum) noexcept
 {
-	if (!IsCrosshairDataValid()) {
-		// Try and capture now
-		ReadInitialCrosshairInfo();
-	}
+	QueueInitialCrosshairInfo(true);
 
 	const auto config = Config::GetCurrentConfig();
 
@@ -696,7 +703,7 @@ void Crosshair::Manager::Render(Render::D3DContext& ctx, const glm::vec3& camera
 		renderables.cbufPerFrameStaging.matProjView = matProj * matView;
 
 		// Color tinting for crosshair alert mode (ex: conjuration)
-		renderables.cbufPerFrameStaging.tint = g_crosshairData.alertMode ?
+		renderables.cbufPerFrameStaging.tint = alertMode.load(std::memory_order_relaxed) ?
 			glm::vec4{ 1.0f, 0.0f, 0.0f, 1.0f } :
 			glm::vec4{ 1.0f, 1.0f, 1.0f, 1.0f };
 
@@ -806,10 +813,12 @@ Crosshair::Manager::CurrentCrosshairData& Crosshair::Manager::GetCurrentCrosshai
 }
 
 void Crosshair::Manager::SetAlertMode(bool alert) noexcept {
-	g_crosshairData.alertMode = alert;
+	alertMode.store(alert, std::memory_order_relaxed);
 }
 
 void Crosshair::Manager::ValidateCrosshair() noexcept {
+	if (!IsCrosshairDataValid()) return;
+
 	auto menu = RE::UI::GetSingleton()->GetMenu(RE::InterfaceStrings::GetSingleton()->hudMenu);
 	if (menu && menu->uiMovie && menu->fxDelegate) {
 		RE::FxResponseArgsEx<1> arg;
