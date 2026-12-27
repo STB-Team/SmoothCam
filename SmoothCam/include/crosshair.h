@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <memory>
 #include "render/line_drawer.h"
 #include "render/mesh_drawer.h"
 #include "render/model.h"
@@ -66,7 +68,7 @@ namespace Crosshair {
 		}
 	};
 
-	class Manager {
+	class Manager : public std::enable_shared_from_this<Manager> {
 		public:
 			struct CurrentCrosshairData {
 				glm::dvec2 ofs = { 0.0, 0.0 };
@@ -78,13 +80,13 @@ namespace Crosshair {
 
 				bool enabled = true;
 				bool invalidated = false;
-				bool alertMode = false;
 				bool stealthMeterMutated = false;
 			};
 
 		public:
 			Manager() noexcept;
 			~Manager();
+			void Initialize() noexcept;
 
 			// Get a normal vector pointing in the direction of the crosshair
 			glm::vec3 GetCrosshairTargetNormal(const glm::vec2& aimRotation, float pitchMod = 0.0f) const noexcept;
@@ -155,8 +157,8 @@ namespace Crosshair {
 			// If returning false, the manager is not allowed to modify the crosshair
 			bool IsCrosshairDataValid() const noexcept;
 
-			// Read initial values for the crosshair during startup
-			void ReadInitialCrosshairInfo() noexcept;
+			void QueueInitialCrosshairInfo(bool fromRender) noexcept;
+			bool ReadInitialCrosshairInfo() noexcept;
 
 			// Simulate a time slice of projectile physics
 			void TickProjectilePath(glm::vec3& position, glm::vec3& vel, const glm::vec3& gravity,
@@ -188,9 +190,12 @@ namespace Crosshair {
 				mutable RE::BSFixedString rmag = "NPC R MagicNode [RMag]";
 			} Strings;
 
+			enum class CaptureState : uint8_t { Pending, Queued, Captured };
+			std::atomic<CaptureState> captureState{ CaptureState::Pending };
+			std::atomic<bool> alertMode{ false };
+
 			// Crosshair metrics read at game start before we mess with them
 			struct {
-				bool captured = false;
 				double xOff = 0.0;
 				double yOff = 0.0;
 				double xScale = 0.0;

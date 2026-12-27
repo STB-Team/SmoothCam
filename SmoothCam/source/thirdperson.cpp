@@ -6,7 +6,8 @@ extern Offsets* g_Offsets;
 
 Camera::Thirdperson::Thirdperson(Camera* baseCamera) : ICamera(baseCamera, CameraID::Thirdperson) {
 	config = Config::GetCurrentConfig();
-	crosshair = eastl::make_unique<Crosshair::Manager>();
+	crosshair = std::make_shared<Crosshair::Manager>();
+	crosshair->Initialize();
 
 	thirdPersonState = eastl::make_unique<State::ThirdpersonState>(this);
 	thirdPersonDialogueState = eastl::make_unique<State::ThirdpersonDialogueState>(this);
